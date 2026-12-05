@@ -57,7 +57,7 @@ def pdf_report(lines, images):
         story.extend([Paragraph(name,styles['Heading3']),PDFImage(b,width=w*factor,height=h*factor)])
     SimpleDocTemplate(buf).build(story); return buf.getvalue()
 
-st.markdown("""<style>[data-testid="stMetric"]{background:#172B43;border:1px solid #294966;border-radius:14px;padding:16px;} .stButton button{border-radius:10px;} </style>""",unsafe_allow_html=True)
+st.markdown("""<style>[data-testid="stMetric"]{background:#172B43;border:1px solid #294966;border-radius:14px;padding:16px;color:#ffffff!important;} [data-testid="stMetric"] [data-testid="stMetricLabel"], [data-testid="stMetric"] [data-testid="stMetricLabel"] *{color:#c7def3!important;} [data-testid="stMetric"] [data-testid="stMetricValue"], [data-testid="stMetric"] [data-testid="stMetricValue"] *{color:#ffffff!important;} .stButton button{border-radius:10px;} </style>""",unsafe_allow_html=True)
 a0,b0=st.columns([1,5]); a0.image(str(LOGO),width=100)
 b0.title('CrackAI Civil 3.0'); b0.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Filial Chanchamayo**')
 st.sidebar.image(str(LOGO),width=95)
