@@ -10,9 +10,17 @@ st.caption('Inspección preliminar de concreto · Chanchamayo 2026')
 MODEL='sensei-ml/concrete_crack_images_classification'
 @st.cache_resource
 def load():
-    p=AutoImageProcessor.from_pretrained(MODEL)
-    m=AutoModelForImageClassification.from_pretrained(MODEL).eval()
-    return p,m
+    from transformers import ConvNextImageProcessor
+    p = ConvNextImageProcessor(
+        size={"shortest_edge": 224},
+        do_resize=True,
+        do_rescale=True,
+        do_normalize=True,
+        image_mean=[0.485, 0.456, 0.406],
+        image_std=[0.229, 0.224, 0.225]
+    )
+    m = AutoModelForImageClassification.from_pretrained(MODEL).eval()
+    return p, m
 st.sidebar.header('Ficha de inspección')
 element=st.sidebar.selectbox('Elemento',['Columna','Viga','Losa','Muro','Otro'])
 site=st.sidebar.text_input('Ubicación')
