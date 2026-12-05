@@ -1,4 +1,6 @@
 import io, hashlib
+from pathlib import Path
+import pandas as pd
 from datetime import datetime
 import streamlit as st
 import numpy as np
@@ -11,8 +13,9 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as PD
 from reportlab.lib.styles import getSampleStyleSheet
 from xml.sax.saxutils import escape
 
+LOGO=Path(__file__).with_name('logo_upla.png')
 MODEL='sensei-ml/concrete_crack_images_classification'
-st.set_page_config(page_title='CrackAI Civil 2.0',page_icon='🔎',layout='wide')
+st.set_page_config(page_title='CrackAI Civil 3.0',page_icon='🔎',layout='wide')
 @st.cache_resource
 def load():
     p=ConvNextImageProcessor(size={'shortest_edge':224},image_mean=[.485,.456,.406],image_std=[.229,.224,.225])
@@ -39,10 +42,14 @@ def geometry(rgb, threshold, min_area):
             angle=abs(np.degrees(np.arctan2(*vecs[:, -1][::-1])))%180; angle=min(angle,180-angle)
             orientation='Sin dirección dominante' if vals[0]/vals[-1]>.35 else ('Horizontal' if angle<22.5 else 'Vertical' if angle>67.5 else 'Diagonal')
     overlay=rgb.copy(); overlay[keep>0]=(0.35*rgb[keep>0]+0.65*np.array([255,35,35])).astype('uint8')
-    return overlay, length, float(np.median(2*dist[sk])) if sk.any() else None, orientation, 100*keep.mean()
+    neighbors=cv2.filter2D(sk.astype('uint8'),-1,np.ones((3,3),np.uint8))-sk.astype('uint8')
+    branches=int(cv2.connectedComponents((sk & (neighbors>=3)).astype('uint8'))[0]-1)
+    density=cv2.GaussianBlur(keep.astype('float32'),(0,0),12)
+    heat=cv2.cvtColor(cv2.applyColorMap(np.uint8(np.clip(density*255,0,255)),cv2.COLORMAP_TURBO),cv2.COLOR_BGR2RGB)
+    return sk,heat,branches,overlay, length, float(np.median(2*dist[sk])) if sk.any() else None, orientation, 100*keep.mean()
 
 def pdf_report(lines, images):
-    buf=io.BytesIO(); styles=getSampleStyleSheet(); story=[Paragraph('CrackAI Civil 2.0 | Ficha experimental',styles['Title'])]
+    buf=io.BytesIO(); styles=getSampleStyleSheet(); story=[PDFImage(str(LOGO),width=55,height=75),Paragraph('Universidad Peruana Los Andes | Proyecto académico',styles['Heading3']),Paragraph('CrackAI Civil 3.0 | Ficha experimental',styles['Title'])]
     for line in lines: story.extend([Paragraph(escape(str(line)),styles['BodyText']),Spacer(1,7)])
     for name,arr in images:
         b=io.BytesIO(); Image.fromarray(arr).save(b,format='PNG'); b.seek(0)
@@ -50,10 +57,30 @@ def pdf_report(lines, images):
         story.extend([Paragraph(name,styles['Heading3']),PDFImage(b,width=w*factor,height=h*factor)])
     SimpleDocTemplate(buf).build(story); return buf.getvalue()
 
-st.title('CrackAI Civil 2.0')
+st.markdown("""<style>[data-testid="stMetric"]{background:#172B43;border:1px solid #294966;border-radius:14px;padding:16px;} .stButton button{border-radius:10px;} </style>""",unsafe_allow_html=True)
+a0,b0=st.columns([1,5]); a0.image(str(LOGO),width=100)
+b0.title('CrackAI Civil 3.0'); b0.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Filial Chanchamayo**')
+st.sidebar.image(str(LOGO),width=95)
+page=st.sidebar.radio('Navegación',['Inspección','Monitoreo','Metodología'])
 st.caption('Inspección inteligente de concreto | Chanchamayo 2026 | Prototipo académico')
 st.warning('Uso experimental. No determina seguridad estructural. Etiquetas, licencia y preprocesamiento del modelo pendientes de verificación. La máscara es procesamiento clásico, no segmentación neuronal.')
 element=st.sidebar.selectbox('Elemento',['Columna','Viga','Losa','Muro','Pavimento','Otro']); site=st.sidebar.text_input('Ubicación (sin datos personales)')
+if 'history' not in st.session_state: st.session_state.history=[]
+if page=='Metodología':
+    st.header('Fundamento técnico'); st.write('Clasificación neuronal independiente de la máscara por contraste (black-hat). Esqueletización y suma de enlaces vecinos; ancho aparente mediano mediante transformada de distancia. Escala = distancia real / distancia en píxeles. No se ha validado la exactitud ni la correspondencia de etiquetas.'); st.markdown(f'[Modelo utilizado](https://huggingface.co/{MODEL})'); st.stop()
+if page=='Monitoreo':
+    st.header('Seguimiento de inspecciones'); st.caption('Historial temporal o CSV importado. Compare únicamente el mismo elemento y fisura, con escala y condiciones equivalentes.')
+    old=st.file_uploader('Importar historial CSV',type=['csv']); df=pd.DataFrame(st.session_state.history)
+    if old:
+        try: df=pd.concat([pd.read_csv(old),df],ignore_index=True).drop_duplicates()
+        except Exception as e: st.error(str(e))
+    if not df.empty:
+        st.dataframe(df); st.download_button('Exportar historial CSV',df.to_csv(index=False).encode('utf-8-sig'),'historial.csv','text/csv')
+        if {'ID','Fecha','Ancho_mm','Longitud_mm'}.issubset(df.columns):
+            ident=st.selectbox('Identificador de fisura',df.ID.dropna().unique()); sub=df[df.ID==ident].copy(); sub['Fecha']=pd.to_datetime(sub.Fecha,errors='coerce'); sub=sub.dropna(subset=['Fecha']).sort_values('Fecha'); st.line_chart(sub.set_index('Fecha')[['Ancho_mm','Longitud_mm']].apply(pd.to_numeric,errors='coerce'))
+    else: st.info('Guarda una inspección para comenzar.')
+    st.stop()
+ident=st.sidebar.text_input('Identificador de fisura', 'F-001')
 mode=st.radio('Origen',['Archivo','Cámara'],horizontal=True); f=st.file_uploader('Fotografía de concreto',type=['jpg','jpeg','png']) if mode=='Archivo' else st.camera_input('Fotografía')
 if 'history' not in st.session_state: st.session_state.history=[]
 if f:
@@ -71,16 +98,21 @@ if f:
     for label,v in sorted(rows,key=lambda x:-x[1]): st.write(f'{label}: {v:.2%}'); st.progress(v)
     st.subheader('Caracterización experimental por contraste')
     threshold=st.slider('Umbral de contraste',5,80,20); area=st.slider('Área mínima de región (px²)',5,300,30)
-    overlay,length,width,orient,coverage=geometry(rgb,threshold,area); b.image(overlay,caption='Regiones candidatas en rojo (no confirmadas)',use_container_width=True)
-    calibrated=st.checkbox('Tengo una referencia de escala en el mismo plano de la fisura')
+    sk,heat,branches,overlay,length,width,orient,coverage=geometry(rgb,threshold,area); b.image(overlay,caption='Regiones candidatas en rojo (no confirmadas)',use_container_width=True)
+    calibrated=st.selectbox('Modo de medición',['Sin escala (px)','Regla o referencia métrica','Dimensión conocida del elemento'])!='Sin escala (px)'
     scale=None
     if calibrated:
         mm=st.number_input('Longitud conocida (mm)',min_value=.1,value=100.); px=st.number_input('Longitud medida en la imagen de trabajo (px)',min_value=1.,value=100.); scale=mm/px
     unit='mm' if scale else 'px'; k=scale or 1
     c,d,e=st.columns(3); c.metric('Longitud de trazos candidatos',f'{length*k:.1f} {unit}'); d.metric('Ancho mediano aparente',f'{width*k:.2f} {unit}' if width is not None else 'No estimable'); e.metric('Orientación dominante',orient)
     st.caption(f'Cobertura de máscara: {coverage:.2f} %. La longitud suma ramas y puede sobreestimar; el ancho depende de la resolución y del umbral. Sombras, juntas y manchas pueden aparecer en rojo.')
-    lines=[f'Fecha: {datetime.now():%Y-%m-%d %H:%M}',f'Elemento: {element} | Ubicación: {site}',f'Modelo: {MODEL}', 'IA: '+(', '.join(f'{l}: {v:.2%}' for l,v in rows) or 'No ejecutada'),f'Longitud candidata: {length*k:.1f} {unit}',f'Ancho mediano aparente: {width*k:.2f} {unit}' if width is not None else 'Ancho no estimable',f'Orientación: {orient}; cobertura: {coverage:.2f} %',f'Umbral: {threshold}; área mínima: {area}; escala: {scale if scale else "sin calibrar"}', 'Resultados experimentales. No equivalen a diagnóstico estructural. Etiquetas y configuración del modelo no verificadas. Confirmar mediante inspección profesional.']
-    st.download_button('Descargar ficha PDF',pdf_report(lines,[('Original',rgb),('Máscara experimental',overlay)]),'inspeccion.pdf','application/pdf')
-    if st.button('Guardar en historial de sesión'): st.session_state.history.append({'Fecha':lines[0],'Elemento':element,'Ubicación':site,'Longitud':f'{length*k:.1f} {unit}','Orientación':orient,'IA':lines[3]})
+    with st.expander('Mapa de concentración y esqueleto',expanded=True):
+        x,y=st.columns(2); x.image(heat,caption='Concentración local de máscara (no riesgo)'); y.image(sk.astype('uint8')*255,caption='Esqueleto digital'); st.write(f'Grupos de intersecciones candidatos: {branches}')
+    st.subheader('Asistente técnico · reglas de inspección')
+    advice={'Diagonal':'Verificar cargas, deformaciones y posibles mecanismos de corte, entre otros.','Vertical':'Revisar retracción, flexión o restricciones según el elemento.','Horizontal':'Revisar juntas, deformaciones y condiciones de apoyo.'}.get(orient,'Revisar visualmente el patrón y descartar manchas o juntas.')
+    st.info(advice+' Confirmar con inspección profesional; la orientación no identifica la causa por sí sola.')
+    lines=[f'Fecha: {datetime.now():%Y-%m-%d %H:%M}',f'Elemento: {element} | Ubicación: {site}',f'Modelo: {MODEL}', 'IA: '+(', '.join(f'{l}: {v:.2%}' for l,v in rows) or 'No ejecutada'),f'Longitud candidata: {length*k:.1f} {unit}',f'Ancho mediano aparente: {width*k:.2f} {unit}' if width is not None else 'Ancho no estimable',f'Orientación: {orient}; cobertura: {coverage:.2f} %',f'Umbral: {threshold}; área mínima: {area}; escala: {scale if scale else "sin calibrar"}', f'ID: {ident}; intersecciones candidatas: {branches}',advice,'Resultados experimentales. No equivalen a diagnóstico estructural. Etiquetas y configuración del modelo no verificadas. Confirmar mediante inspección profesional.']
+    st.download_button('Descargar ficha PDF',pdf_report(lines,[('Original',rgb),('Máscara experimental',overlay),('Mapa de concentración',heat)]),'inspeccion.pdf','application/pdf')
+    if st.button('Guardar en historial de sesión'): st.session_state.history.append({'ID':ident,'Fecha':datetime.now().isoformat(timespec='seconds'),'Ancho_mm':width*scale if scale and width is not None else None,'Longitud_mm':length*scale if scale else None,'Elemento':element,'Ubicación':site,'Longitud':f'{length*k:.1f} {unit}','Orientación':orient,'IA':lines[3]})
 if st.session_state.history: st.subheader('Historial temporal'); st.dataframe(st.session_state.history); st.caption('Se pierde al finalizar la sesión.')
 st.markdown(f'[Fuente del modelo](https://huggingface.co/{MODEL})')

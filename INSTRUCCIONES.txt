@@ -1,7 +1,2 @@
-CrackAI Civil 1.0 — prototipo no validado
-Instalar Python 3.11 o 3.12. Abrir terminal en esta carpeta.
-python -m pip install -r requirements.txt
-python -m streamlit run app.py
-Primera ejecución requiere internet para descargar pesos. No se incluyen pesos.
-Para publicar: subir app.py y requirements.txt a un repositorio GitHub y crear una app en share.streamlit.io seleccionando app.py. Revisar permisos/licencia del modelo antes de publicación; no se ha confirmado licencia explícita.
-Las clases se muestran tal como las define el modelo; verificar su significado antes de interpretar. Probar imágenes independientes con y sin fisuras. No es un diagnóstico estructural.
+Subir app.py, requirements.txt, logo_upla.png y la carpeta .streamlit con config.toml a la raíz del repositorio. Confirmar cambios y esperar el reinicio de Streamlit. Si GitHub no permite subir la carpeta oculta, crear .streamlit/config.toml desde Add file > Create new file.
+Prototipo académico, no certificado. Etiquetas y preprocesamiento del modelo pendientes de verificación. Medición en mm solo con escala conocida en imagen de trabajo. Historial temporal exportable CSV; importar para comparar registros del mismo elemento y fisura. No realiza alineación automática ni diagnóstico estructural.
