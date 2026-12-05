@@ -1,4 +1,8 @@
 streamlit
+pillow
 torch
-transformers
-Pillow
+transformers>=4.45,<5
+numpy
+opencv-python-headless
+scikit-image
+reportlab
