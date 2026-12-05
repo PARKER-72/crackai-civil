@@ -1,0 +1,7 @@
+CrackAI Civil 1.0 — prototipo no validado
+Instalar Python 3.11 o 3.12. Abrir terminal en esta carpeta.
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
+Primera ejecución requiere internet para descargar pesos. No se incluyen pesos.
+Para publicar: subir app.py y requirements.txt a un repositorio GitHub y crear una app en share.streamlit.io seleccionando app.py. Revisar permisos/licencia del modelo antes de publicación; no se ha confirmado licencia explícita.
+Las clases se muestran tal como las define el modelo; verificar su significado antes de interpretar. Probar imágenes independientes con y sin fisuras. No es un diagnóstico estructural.
