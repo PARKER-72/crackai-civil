@@ -15,7 +15,7 @@ from xml.sax.saxutils import escape
 
 LOGO=Path(__file__).with_name('logo_upla.png')
 MODEL='sensei-ml/concrete_crack_images_classification'
-st.set_page_config(page_title='CrackAI Civil 3.0',page_icon='🔎',layout='wide')
+st.set_page_config(page_title='FissurAI',page_icon=Image.open(LOGO),layout='wide')
 @st.cache_resource
 def load():
     p=ConvNextImageProcessor(size={'shortest_edge':224},image_mean=[.485,.456,.406],image_std=[.229,.224,.225])
@@ -49,7 +49,7 @@ def geometry(rgb, threshold, min_area):
     return sk,heat,branches,overlay, length, float(np.median(2*dist[sk])) if sk.any() else None, orientation, 100*keep.mean()
 
 def pdf_report(lines, images):
-    buf=io.BytesIO(); styles=getSampleStyleSheet(); story=[PDFImage(str(LOGO),width=55,height=75),Paragraph('Universidad Peruana Los Andes | Proyecto académico',styles['Heading3']),Paragraph('CrackAI Civil 3.0 | Ficha experimental',styles['Title'])]
+    buf=io.BytesIO(); styles=getSampleStyleSheet(); story=[PDFImage(str(LOGO),width=65,height=75),Paragraph('Universidad Peruana Los Andes | Proyecto académico',styles['Heading3']),Paragraph('FissurAI | Ficha experimental',styles['Title'])]
     for line in lines: story.extend([Paragraph(escape(str(line)),styles['BodyText']),Spacer(1,7)])
     for name,arr in images:
         b=io.BytesIO(); Image.fromarray(arr).save(b,format='PNG'); b.seek(0)
@@ -59,10 +59,10 @@ def pdf_report(lines, images):
 
 st.markdown("""<style>[data-testid="stMetric"]{background:#172B43;border:1px solid #294966;border-radius:14px;padding:16px;color:#ffffff!important;} [data-testid="stMetric"] [data-testid="stMetricLabel"], [data-testid="stMetric"] [data-testid="stMetricLabel"] *{color:#c7def3!important;} [data-testid="stMetric"] [data-testid="stMetricValue"], [data-testid="stMetric"] [data-testid="stMetricValue"] *{color:#ffffff!important;} .stButton button{border-radius:10px;} </style>""",unsafe_allow_html=True)
 a0,b0=st.columns([1,5]); a0.image(str(LOGO),width=100)
-b0.title('CrackAI Civil 3.0'); b0.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Filial Chanchamayo**')
+b0.title('FissurAI'); b0.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Filial Chanchamayo**')
 st.sidebar.image(str(LOGO),width=95)
 page=st.sidebar.radio('Navegación',['Inspección','Monitoreo','Metodología'])
-st.caption('Inspección inteligente de concreto | Chanchamayo 2026 | Prototipo académico')
+st.caption('Sistema inteligente de análisis de fisuras en concreto · Detecta, clasifica, cuantifica y monitorea | Chanchamayo 2026 | Prototipo académico')
 st.warning('Uso experimental. No determina seguridad estructural. Etiquetas, licencia y preprocesamiento del modelo pendientes de verificación. La máscara es procesamiento clásico, no segmentación neuronal.')
 element=st.sidebar.selectbox('Elemento',['Columna','Viga','Losa','Muro','Pavimento','Otro']); site=st.sidebar.text_input('Ubicación (sin datos personales)')
 if 'history' not in st.session_state: st.session_state.history=[]
