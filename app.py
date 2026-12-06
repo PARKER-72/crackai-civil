@@ -16,7 +16,7 @@ from xml.sax.saxutils import escape
 
 LOGO=Path(__file__).with_name('logo_upla.png')
 MODEL='sensei-ml/concrete_crack_images_classification'
-st.set_page_config(page_title='FissurAI 4.0',page_icon=Image.open(LOGO),layout='wide')
+st.set_page_config(page_title='FissurAI 4.1',page_icon=Image.open(LOGO),layout='wide')
 @st.cache_resource
 def load():
     p=ConvNextImageProcessor(size={'shortest_edge':224},image_mean=[.485,.456,.406],image_std=[.229,.224,.225])
@@ -88,7 +88,7 @@ def pdf_report(lines, images):
 
 st.markdown("""<style>[data-testid="stMetric"]{background:#172B43;border:1px solid #294966;border-radius:14px;padding:16px;color:#ffffff!important;} [data-testid="stMetric"] [data-testid="stMetricLabel"], [data-testid="stMetric"] [data-testid="stMetricLabel"] *{color:#c7def3!important;} [data-testid="stMetric"] [data-testid="stMetricValue"], [data-testid="stMetric"] [data-testid="stMetricValue"] *{color:#ffffff!important;} .stButton button{border-radius:10px;} </style>""",unsafe_allow_html=True)
 a0,b0=st.columns([1,5]); a0.image(str(LOGO),width=100)
-b0.title('FissurAI 4.0'); b0.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Filial Chanchamayo**')
+b0.title('FissurAI 4.1'); b0.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Filial Chanchamayo**')
 st.sidebar.image(str(LOGO),width=95)
 page=st.sidebar.radio('Navegación',['Inspección','Monitoreo','Metodología'])
 st.caption('Sistema inteligente de análisis de fisuras en concreto · Detecta, clasifica, cuantifica y monitorea | Chanchamayo 2026 | Prototipo académico')
@@ -101,12 +101,20 @@ if page=='Monitoreo':
     st.header('Seguimiento de inspecciones'); st.caption('Historial temporal o CSV importado. Compare únicamente el mismo elemento y fisura, con escala y condiciones equivalentes.')
     old=st.file_uploader('Importar historial CSV',type=['csv']); df=pd.DataFrame(st.session_state.history)
     if old:
-        try: df=pd.concat([pd.read_csv(old),df],ignore_index=True).drop_duplicates()
+        try:
+            imported=pd.read_csv(old)
+            for old_col,new_col in [('Ancho_mm','Ancho_cm'),('Longitud_mm','Longitud_cm')]:
+                if old_col in imported:
+                    converted=pd.to_numeric(imported.pop(old_col),errors='coerce')/10
+                    imported[new_col]=imported[new_col].fillna(converted) if new_col in imported else converted
+            if 'Longitud' in imported and 'Longitud_cm' in imported:
+                imported['Longitud']=[f'{v:.2f} cm' if pd.notna(v) else t for v,t in zip(imported.Longitud_cm,imported.Longitud)]
+            df=pd.concat([imported,df],ignore_index=True).drop_duplicates()
         except Exception as e: st.error(str(e))
     if not df.empty:
         st.dataframe(df); st.download_button('Exportar historial CSV',df.to_csv(index=False).encode('utf-8-sig'),'historial.csv','text/csv')
-        if {'ID','Fecha','Ancho_mm','Longitud_mm'}.issubset(df.columns):
-            ident=st.selectbox('Identificador de fisura',df.ID.dropna().unique()); sub=df[df.ID==ident].copy(); sub['Fecha']=pd.to_datetime(sub.Fecha,errors='coerce'); sub=sub.dropna(subset=['Fecha']).sort_values('Fecha'); st.line_chart(sub.set_index('Fecha')[['Ancho_mm','Longitud_mm']].apply(pd.to_numeric,errors='coerce'))
+        if {'ID','Fecha','Ancho_cm','Longitud_cm'}.issubset(df.columns):
+            ident=st.selectbox('Identificador de fisura',df.ID.dropna().unique()); sub=df[df.ID==ident].copy(); sub['Fecha']=pd.to_datetime(sub.Fecha,errors='coerce'); sub=sub.dropna(subset=['Fecha']).sort_values('Fecha'); st.line_chart(sub.set_index('Fecha')[['Ancho_cm','Longitud_cm']].apply(pd.to_numeric,errors='coerce'))
     else: st.info('Guarda una inspección para comenzar.')
     st.stop()
 ident=st.sidebar.text_input('Identificador de fisura', 'F-001')
@@ -129,11 +137,6 @@ if f:
     threshold=st.slider('Umbral de contraste',5,80,20); area=st.slider('Área mínima de región (px²)',5,300,30)
     sk,heat,branches,overlay,length,width,orient,coverage=geometry(rgb,threshold,area); b.image(overlay,caption='Regiones candidatas en rojo (no confirmadas)',use_container_width=True)
     labels,stats,centers,ids=individual_regions(rgb,threshold,area)
-    st.write(f'Regiones conectadas mostradas: {len(ids)} (máximo 100; no equivalen necesariamente a fisuras reales).')
-    numbered=rgb.copy()
-    for j,i in enumerate(ids,1):
-        x,y,w,h,_=stats[i]; cv2.rectangle(numbered,(x,y),(x+w-1,y+h-1),(255,80,30),2); cv2.putText(numbered,f'F-{j:03}',(x,max(15,y)),cv2.FONT_HERSHEY_SIMPLEX,.5,(255,80,30),2)
-    st.image(numbered,caption='Regiones numeradas por área; los IDs automáticos cambian al ajustar el umbral.')
     if not ids: st.warning('No se encontraron regiones con estos parámetros.'); st.stop()
     selected=st.selectbox('Región individual',range(len(ids)),format_func=lambda j:f'F-{j+1:03}')
     i=ids[selected]; x,y,w,h,_=stats[i]; local=(labels[y:y+h,x:x+w]==i)
@@ -149,18 +152,18 @@ if f:
         cols=st.columns(4); coords=[]
         for j,(label,mx,val) in enumerate(zip(['X1','Y1','X2','Y2'],[im.width-1,im.height-1]*2,[*defaults[0],*defaults[1]])):
             coords.append(cols[j].number_input(label,0,mx,val,key=f'{key}_{j}_{val}'))
-        px=float(np.hypot(coords[2]-coords[0],coords[3]-coords[1])); mm=st.number_input('Distancia real entre puntos (mm)',min_value=.1,value=100.)
-        if px>0 and st.checkbox('Confirmo que los puntos corresponden a la referencia real'): scale=mm/px
+        px=float(np.hypot(coords[2]-coords[0],coords[3]-coords[1])); cm=st.number_input('Distancia real entre puntos (cm)',min_value=.01,value=10.)
+        if px>0 and st.checkbox('Confirmo que los puntos corresponden a la referencia real'): scale=cm/px
         st.write(f'Distancia seleccionada: {px:.2f} px')
-    unit='mm' if scale else 'px'; k=scale or 1
-    c,d,e=st.columns(3); c.metric('Longitud de región',f'{length*k:.1f} {unit}'); d.metric('Abertura mediana aparente',f'{width*k:.2f} {unit}' if width is not None else 'No estimable'); e.metric('Patrón geométrico',orient)
-    if len(widths): st.write(f'Abertura aparente: mínima {min(widths)*k:.2f} | promedio {np.mean(widths)*k:.2f} | máxima {max(widths)*k:.2f} {unit}. Inclinación: {round(angle,1) if angle is not None else "no estimable"}° respecto a la horizontal.')
+    unit='cm' if scale else 'px'; k=scale or 1
+    c,d,e=st.columns(3); c.metric('Longitud de región',f'{length*k:.2f} {unit}'); d.metric('Abertura mediana aparente',f'{width*k:.3f} {unit}' if width is not None else 'No estimable'); e.metric('Patrón geométrico',orient)
+    if len(widths): st.write(f'Abertura aparente: mínima {min(widths)*k:.3f} | promedio {np.mean(widths)*k:.3f} | máxima {max(widths)*k:.3f} {unit}. Inclinación: {round(angle,1) if angle is not None else "no estimable"}° respecto a la horizontal.')
     st.caption('La abertura se estima por distancia a los bordes de la máscara; no resuelve fisuras subpíxel. Una región puede contener varias fisuras o artefactos.')
     st.subheader('Validación con medición de campo')
     if scale and st.checkbox('Comparar con medición convencional'):
-        ref_l=st.number_input('Longitud convencional (mm)',min_value=.01,value=100.); ref_w=st.number_input('Abertura convencional representativa (mm)',min_value=.01,value=1.)
-        st.write(f'Error absoluto de longitud: {abs(length*scale-ref_l):.2f} mm; error relativo: {100*abs(length*scale-ref_l)/ref_l:.2f} %')
-        if width is not None: st.write(f'Error absoluto de abertura mediana: {abs(width*scale-ref_w):.2f} mm; error relativo: {100*abs(width*scale-ref_w)/ref_w:.2f} %')
+        ref_l=st.number_input('Longitud convencional (cm)',min_value=.001,value=10.); ref_w=st.number_input('Abertura convencional representativa (cm)',min_value=.001,value=.1)
+        st.write(f'Error absoluto de longitud: {abs(length*scale-ref_l):.3f} cm; error relativo: {100*abs(length*scale-ref_l)/ref_l:.2f} %')
+        if width is not None: st.write(f'Error absoluto de abertura mediana: {abs(width*scale-ref_w):.3f} cm; error relativo: {100*abs(width*scale-ref_w)/ref_w:.2f} %')
         st.caption('Comparación individual, no validación estadística del modelo.')
     st.caption(f'Cobertura de máscara: {coverage:.2f} %. La longitud suma ramas y puede sobreestimar; el ancho depende de la resolución y del umbral. Sombras, juntas y manchas pueden aparecer en rojo.')
     with st.expander('Mapa de concentración y esqueleto',expanded=True):
@@ -168,8 +171,8 @@ if f:
     st.subheader('Asistente técnico · reglas de inspección')
     advice={'Diagonal':'Verificar cargas, deformaciones y posibles mecanismos de corte, entre otros.','Vertical':'Revisar retracción, flexión o restricciones según el elemento.','Horizontal':'Revisar juntas, deformaciones y condiciones de apoyo.'}.get(orient,'Revisar visualmente el patrón y descartar manchas o juntas.')
     st.info(advice+' Confirmar con inspección profesional; la orientación no identifica la causa por sí sola.')
-    lines=[f'Fecha: {datetime.now():%Y-%m-%d %H:%M}',f'Elemento: {element} | Ubicación: {site}',f'Modelo: {MODEL}', 'IA: '+(', '.join(f'{l}: {v:.2%}' for l,v in rows) or 'No ejecutada'),f'Longitud candidata: {length*k:.1f} {unit}',f'Ancho mediano aparente: {width*k:.2f} {unit}' if width is not None else 'Ancho no estimable',f'Orientación: {orient}; cobertura: {coverage:.2f} %',f'Umbral: {threshold}; área mínima: {area}; escala: {scale if scale else "sin calibrar"}', f'ID: {ident}; región F-{selected+1:03}; intersecciones candidatas: {branches}',advice,'Resultados experimentales. No equivalen a diagnóstico estructural. Etiquetas y configuración del modelo no verificadas. Confirmar mediante inspección profesional.']
+    lines=[f'Fecha: {datetime.now():%Y-%m-%d %H:%M}',f'Elemento: {element} | Ubicación: {site}',f'Modelo: {MODEL}', 'IA: '+(', '.join(f'{l}: {v:.2%}' for l,v in rows) or 'No ejecutada'),f'Longitud candidata: {length*k:.2f} {unit}',f'Ancho mediano aparente: {width*k:.3f} {unit}' if width is not None else 'Ancho no estimable',f'Orientación: {orient}; cobertura: {coverage:.2f} %',f'Umbral: {threshold}; área mínima: {area}; escala (cm/px): {scale if scale else "sin calibrar"}', f'ID: {ident}; región F-{selected+1:03}; intersecciones candidatas: {branches}',advice,'Resultados experimentales. No equivalen a diagnóstico estructural. Etiquetas y configuración del modelo no verificadas. Confirmar mediante inspección profesional.']
     st.download_button('Descargar ficha PDF',pdf_report(lines,[('Original',rgb),('Máscara experimental',overlay),('Mapa de concentración',heat),('Región individual',highlight)]),'inspeccion.pdf','application/pdf')
-    if st.button('Guardar en historial de sesión'): st.session_state.history.append({'ID':ident,'Region':f'F-{selected+1:03}','Fecha':datetime.now().isoformat(timespec='seconds'),'Ancho_mm':width*scale if scale and width is not None else None,'Longitud_mm':length*scale if scale else None,'Elemento':element,'Ubicación':site,'Longitud':f'{length*k:.1f} {unit}','Orientación':orient,'IA':lines[3]})
+    if st.button('Guardar en historial de sesión'): st.session_state.history.append({'ID':ident,'Region':f'F-{selected+1:03}','Fecha':datetime.now().isoformat(timespec='seconds'),'Ancho_cm':width*scale if scale and width is not None else None,'Longitud_cm':length*scale if scale else None,'Elemento':element,'Ubicación':site,'Longitud':f'{length*k:.2f} {unit}','Orientación':orient,'IA':lines[3]})
 if st.session_state.history: st.subheader('Historial temporal'); st.dataframe(st.session_state.history); st.caption('Exporta el historial para conservarlo fuera de la sesión.'); st.download_button('Exportar historial de inspecciones',pd.DataFrame(st.session_state.history).to_csv(index=False).encode('utf-8-sig'),'historial.csv','text/csv')
 st.markdown(f'[Fuente del modelo](https://huggingface.co/{MODEL})')
