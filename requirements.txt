@@ -1,4 +1,3 @@
-streamlit
 pillow
 torch
 transformers>=4.45,<5
@@ -8,3 +7,6 @@ scikit-image
 reportlab
 
 pandas
+
+plotly>=5.24
+streamlit>=1.40
