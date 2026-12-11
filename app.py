@@ -63,7 +63,7 @@ def report(lines,rgb,overlay):
 st.markdown('''<style>[data-testid="stMetric"]{border:1px solid #42617e;border-radius:14px;padding:14px}.stButton button{border-radius:10px}</style>''',unsafe_allow_html=True)
 a,b=st.columns([1,6]);
 if LOGO.exists(): a.image(str(LOGO),width=90)
-b.title('FissurAI 2.3'); b.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Chanchamayo**')
+b.title('FissurAI 2.4'); b.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Chanchamayo**')
 if LOGO.exists(): st.sidebar.image(str(LOGO),width=90)
 page=st.sidebar.radio('Navegación',['Inicio','Dashboard','Inspección','Monitoreo','Metodología y manual'])
 if 'history' not in st.session_state: st.session_state.history=[]
@@ -113,42 +113,39 @@ original=im.copy()
 photo_key=key
 st.subheader('1. Calibración en fotografía completa')
 scale=None
-from streamlit_image_coordinates import streamlit_image_coordinates
+from PIL import ImageDraw
+
+def select_two(image, token, rectangle=False):
+    # Native Streamlit controls remain usable even if image clicks fail.
+    w,h=image.size
+    st.caption('Ajusta las coordenadas con los controles. La vista previa muestra los puntos y la zona en tiempo real.')
+    a,b=st.columns(2)
+    with a:
+        x1=st.slider('Punto 1 — X',0,w-1,int(w*.15),key=token+'x1')
+        y1=st.slider('Punto 1 — Y',0,h-1,int(h*.2),key=token+'y1')
+    with b:
+        x2=st.slider('Punto 2 — X',0,w-1,int(w*.75),key=token+'x2')
+        y2=st.slider('Punto 2 — Y',0,h-1,int(h*.8),key=token+'y2')
+    marked=image.copy(); d=ImageDraw.Draw(marked)
+    if rectangle: d.rectangle((min(x1,x2),min(y1,y2),max(x1,x2),max(y1,y2)),outline='lime',width=3)
+    else: d.line((x1,y1,x2,y2),fill='lime',width=3)
+    for x,y,c,n in [(x1,y1,'red','1'),(x2,y2,'blue','2')]:
+        d.ellipse((x-5,y-5,x+5,y+5),fill=c,outline='white',width=2); d.text((x+8,y),n,fill=c,stroke_width=1,stroke_fill='white')
+    st.image(marked,caption='Puntos 1 y 2 — ajusta hasta que coincidan con las marcas o esquinas')
+    return [{'x':x1,'y':y1},{'x':x2,'y':y2}]
+
 if st.checkbox('Calibrar en milímetros'):
-    st.write('Seleccione dos marcas conocidas de la regla en la imagen. Use una foto perpendicular y una referencia coplanar.')
     mm=st.number_input('Distancia real entre marcas (mm)',min_value=0.01,value=10.)
-    preview=im.copy(); preview.thumbnail((650,650))
-    click=streamlit_image_coordinates(preview,key='points'+key)
-    state='calpoints'+key
-    if state not in st.session_state: st.session_state[state]=[]
-    a,b,c=st.columns(3)
-    if a.button('Registrar punto 1',key='p1'+key) and click:
-        st.session_state[state]=[click]
-    if b.button('Registrar punto 2',key='p2'+key) and click and st.session_state[state]:
-        st.session_state[state]=[st.session_state[state][0],click]
-    if c.button('Reiniciar puntos',key='reset'+key): st.session_state[state]=[]
-    pts=st.session_state[state]
-    st.write('Puntos registrados:',len(pts))
-    if len(pts)==2:
-        px=float(np.hypot((pts[1]['x']-pts[0]['x'])*im.width/preview.width,(pts[1]['y']-pts[0]['y'])*im.height/preview.height))
-        st.write(f'Distancia en imagen de trabajo: {px:.2f} px')
-        if px>0 and st.checkbox('Confirmo referencia coplanar y marcas correctas',key='cal'+key+str(pts)+str(mm)): scale=mm/px
+    preview=im.copy(); preview.thumbnail((900,900))
+    pts=select_two(preview,'cal24'+key)
+    px=float(np.hypot((pts[1]['x']-pts[0]['x'])*im.width/preview.width,(pts[1]['y']-pts[0]['y'])*im.height/preview.height))
+    st.write(f'Distancia en imagen de trabajo: {px:.2f} px')
+    if px>0 and st.checkbox('Confirmo referencia coplanar y marcas correctas',key='cal'+key+str(pts)+str(mm)): scale=mm/px
 
 st.subheader('2. Seleccionar únicamente la fisura')
-st.info('Marque dos esquinas opuestas de un rectángulo que contenga la fisura, sin incluir regla, mano ni sombras. La escala de la foto completa se conserva.')
-from PIL import ImageDraw
-preview_roi=original.copy(); preview_roi.thumbnail((700,700))
-roi_state='roi'+photo_key
-if roi_state not in st.session_state: st.session_state[roi_state]=[]
-pts_roi=st.session_state[roi_state]
-click_roi=streamlit_image_coordinates(preview_roi,key='roi_click'+photo_key)
-a,b,c=st.columns(3)
-if a.button('Registrar esquina 1',key='r1'+photo_key) and click_roi:
-    st.session_state[roi_state]=[click_roi]
-if b.button('Registrar esquina 2',key='r2'+photo_key) and click_roi and st.session_state[roi_state]:
-    st.session_state[roi_state]=[st.session_state[roi_state][0],click_roi]
-if c.button('Reiniciar zona',key='rr'+photo_key): st.session_state[roi_state]=[]
-pts_roi=st.session_state[roi_state]
+st.info('Ajusta las dos esquinas para encerrar la fisura sin incluir regla, mano ni sombras.')
+preview_roi=original.copy(); preview_roi.thumbnail((900,900))
+pts_roi=select_two(preview_roi,'roi24'+photo_key,True)
 if len(pts_roi)!=2:
     st.info(f'Esquinas registradas: {len(pts_roi)}/2. Complete la selección para analizar.')
     st.stop()
