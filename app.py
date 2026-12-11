@@ -6,14 +6,15 @@ import numpy as np
 from PIL import Image, ImageOps
 from detector import detect
 from measurements import measure
+from calibration import cylinder_candidate
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as PDFImage
 from reportlab.lib.styles import getSampleStyleSheet
 from xml.sax.saxutils import escape
-st.set_page_config(page_title='FissurAI 3.4',page_icon='🔎',layout='wide')
+st.set_page_config(page_title='FissurAI 3.5',page_icon='🔎',layout='wide')
 logo=Path(__file__).with_name('logo_upla.png')
 a,b=st.columns([1,6])
 if logo.exists(): a.image(str(logo),width=80)
-b.title('FissurAI 3.4'); b.caption('Universidad Peruana Los Andes · Ingeniería Civil · Chanchamayo')
+b.title('FissurAI 3.5'); b.caption('Universidad Peruana Los Andes · Ingeniería Civil · Chanchamayo')
 st.caption('Prototipo experimental de visión artificial. No certifica seguridad estructural.')
 element=st.selectbox('Elemento',['Probeta cilíndrica','Columna','Viga','Muro','Losa','Otro'])
 mode=st.radio('Origen',['Galería / archivo','Cámara'],horizontal=True)
@@ -45,23 +46,37 @@ if f:
                 st.caption(f'Imagen analizada: {rgb.shape[1]} × {rgb.shape[0]} px. Se mide la máscara completa, incluidos posibles falsos positivos.')
                 scale=1.0
                 unit='px'
-                calibration=st.selectbox('Referencia de escala',['Sin escala (píxeles)','Probeta 150 × 300 mm','Probeta 100 × 200 mm','Referencia conocida'])
-                if calibration!='Sin escala (píxeles)':
-                    real=300.0 if calibration.startswith('Probeta 150') else 200.0 if calibration.startswith('Probeta 100') else st.number_input('Distancia real de referencia (mm)',min_value=0.1,value=100.0)
-                    st.caption('Mide en la imagen analizada la altura visible de la probeta completa o la distancia de referencia. No uses el alto de toda la foto salvo que coincida con la referencia.')
-                    pixels=st.number_input('Distancia de referencia en píxeles de la imagen analizada',min_value=0.0,value=0.0,step=1.0)
-                    if pixels>0:
-                        scale=real/pixels
-                        unit='mm'
-                        st.warning('Estimación proyectada. La curvatura, perspectiva y resolución limitan la exactitud; no equivale a una medición física validada.')
-                        measurement_lines.append(f'Escala: {scale:.6g} mm/px; referencia: {real:g} mm / {pixels:g} px.')
+                choices=['Sin escala (píxeles)','Referencia conocida']
+                if element=='Probeta cilíndrica': choices[1:1]=['Probeta 150 × 300 mm','Probeta 100 × 200 mm']
+                calibration=st.selectbox('Referencia de escala',choices,key='cal_'+key)
+                pixels=0.0
+                real=0.0
+                if calibration.startswith('Probeta'):
+                    real=300.0 if calibration.startswith('Probeta 150') else 200.0
+                    st.caption('Fotografía la probeta completa, vertical, centrada, con fondo uniforme y espacio libre alrededor. Cámara de frente, sin inclinación.')
+                    candidate=cylinder_candidate(rgb,real/2,real)
+                    if candidate is not None:
+                        proposed,preview=candidate
+                        st.image(preview,caption='Silueta propuesta para calibración',width=320)
+                        if st.checkbox('Confirmo que el contorno coincide con la probeta completa y que su altura real es la seleccionada',key='confirm_'+key+calibration):
+                            pixels=proposed
                     else:
-                        st.info('Ingresa una distancia de referencia válida para obtener milímetros.')
+                        st.info('No se encontró una silueta suficientemente compatible. Repite la fotografía o usa una referencia conocida.')
+                elif calibration=='Referencia conocida':
+                    real=st.number_input('Distancia real de referencia (mm)',min_value=0.1,value=100.0,key='real_'+key)
+                    pixels=st.number_input('Distancia medida en píxeles de la imagen analizada',min_value=0.0,value=0.0,step=1.0,key='pixels_'+key)
+                    if not st.checkbox('Confirmo que medí la referencia en la imagen analizada',key='manual_'+key): pixels=0.0
+                if pixels>0:
+                    scale=real/pixels
+                    unit='mm'
+                    st.caption(f'Escala proyectada: {scale:.4f} mm/px')
+                    st.warning('Estimación proyectada, no medición física validada. La curvatura y perspectiva afectan las medidas. El ancho corresponde a la máscara neuronal, no a la abertura verificada.')
+                    measurement_lines.append(f'Escala: {scale:.6g} mm/px; referencia: {real:g} mm / {pixels:g} px.')
                 cols=st.columns(2)
-                for i,(label,key,power) in enumerate([('Longitud total','length',1),('Ancho máximo estimado','maximum',1),('Ancho medio estimado','mean',1),('Área de máscara','area',2)]):
+                for i,(label,key,power) in enumerate([('Longitud total','length',1),('Ancho máximo de máscara','maximum',1),('Ancho medio de máscara','mean',1),('Área de máscara','area',2)]):
                     value=metrics[key]*scale**power
                     suffix=unit+('²' if power==2 else '')
-                    formatted=f'{value:.3g} {suffix}'
+                    formatted=f'{value:.2f} {suffix}'
                     cols[i%2].metric(label,formatted)
                     measurement_lines.append(f'{label}: {formatted}')
                 measurement_lines.append('Medidas de la máscara segmentada, no verificadas físicamente. Longitud proyectada acumulada; incluye ramificaciones y posibles falsos positivos.')
