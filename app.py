@@ -63,7 +63,7 @@ def report(lines,rgb,overlay):
 st.markdown('''<style>[data-testid="stMetric"]{border:1px solid #42617e;border-radius:14px;padding:14px}.stButton button{border-radius:10px}</style>''',unsafe_allow_html=True)
 a,b=st.columns([1,6]);
 if LOGO.exists(): a.image(str(LOGO),width=90)
-b.title('FissurAI 2.2'); b.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Chanchamayo**')
+b.title('FissurAI 2.3'); b.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Chanchamayo**')
 if LOGO.exists(): st.sidebar.image(str(LOGO),width=90)
 page=st.sidebar.radio('Navegación',['Inicio','Dashboard','Inspección','Monitoreo','Metodología y manual'])
 if 'history' not in st.session_state: st.session_state.history=[]
@@ -109,16 +109,62 @@ raw=f.getvalue(); key=hashlib.sha256(raw).hexdigest()
 try:
     im=ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert('RGB'); im.thumbnail((3000,3000)); rgb=np.array(im)
 except Exception as e: st.error(str(e)); st.stop()
-with st.expander('Recortar zona de inspección (recomendado)'):
-    if im.width>1 and im.height>1:
-        xx=st.slider('Rango horizontal (px)',0,im.width,(0,im.width),key='x'+key)
-        yy=st.slider('Rango vertical (px)',0,im.height,(0,im.height),key='y'+key)
-        if xx[1]>xx[0] and yy[1]>yy[0]:
-            im=im.crop((xx[0],yy[0],xx[1],yy[1]))
-            rgb=np.array(im)
-            key=hashlib.sha256(rgb.tobytes()+str(rgb.shape).encode()).hexdigest()
-st.caption(f'Imagen de trabajo: {im.width} × {im.height} px. La calibración debe corresponder a esta resolución.')
-buf=io.BytesIO(); im.save(buf,format='PNG'); st.download_button('Imagen de trabajo para calibración',buf.getvalue(),'referencia.png','image/png')
+original=im.copy()
+photo_key=key
+st.subheader('1. Calibración en fotografía completa')
+scale=None
+from streamlit_image_coordinates import streamlit_image_coordinates
+if st.checkbox('Calibrar en milímetros'):
+    st.write('Seleccione dos marcas conocidas de la regla en la imagen. Use una foto perpendicular y una referencia coplanar.')
+    mm=st.number_input('Distancia real entre marcas (mm)',min_value=0.01,value=10.)
+    preview=im.copy(); preview.thumbnail((650,650))
+    click=streamlit_image_coordinates(preview,key='points'+key)
+    state='calpoints'+key
+    if state not in st.session_state: st.session_state[state]=[]
+    a,b,c=st.columns(3)
+    if a.button('Registrar punto 1',key='p1'+key) and click:
+        st.session_state[state]=[click]
+    if b.button('Registrar punto 2',key='p2'+key) and click and st.session_state[state]:
+        st.session_state[state]=[st.session_state[state][0],click]
+    if c.button('Reiniciar puntos',key='reset'+key): st.session_state[state]=[]
+    pts=st.session_state[state]
+    st.write('Puntos registrados:',len(pts))
+    if len(pts)==2:
+        px=float(np.hypot((pts[1]['x']-pts[0]['x'])*im.width/preview.width,(pts[1]['y']-pts[0]['y'])*im.height/preview.height))
+        st.write(f'Distancia en imagen de trabajo: {px:.2f} px')
+        if px>0 and st.checkbox('Confirmo referencia coplanar y marcas correctas',key='cal'+key+str(pts)+str(mm)): scale=mm/px
+
+st.subheader('2. Seleccionar únicamente la fisura')
+st.info('Marque dos esquinas opuestas de un rectángulo que contenga la fisura, sin incluir regla, mano ni sombras. La escala de la foto completa se conserva.')
+from PIL import ImageDraw
+preview_roi=original.copy(); preview_roi.thumbnail((700,700))
+roi_state='roi'+photo_key
+if roi_state not in st.session_state: st.session_state[roi_state]=[]
+pts_roi=st.session_state[roi_state]
+click_roi=streamlit_image_coordinates(preview_roi,key='roi_click'+photo_key)
+a,b,c=st.columns(3)
+if a.button('Registrar esquina 1',key='r1'+photo_key) and click_roi:
+    st.session_state[roi_state]=[click_roi]
+if b.button('Registrar esquina 2',key='r2'+photo_key) and click_roi and st.session_state[roi_state]:
+    st.session_state[roi_state]=[st.session_state[roi_state][0],click_roi]
+if c.button('Reiniciar zona',key='rr'+photo_key): st.session_state[roi_state]=[]
+pts_roi=st.session_state[roi_state]
+if len(pts_roi)!=2:
+    st.info(f'Esquinas registradas: {len(pts_roi)}/2. Complete la selección para analizar.')
+    st.stop()
+x0,x1=sorted(round(v['x']*original.width/preview_roi.width) for v in pts_roi)
+y0,y1=sorted(round(v['y']*original.height/preview_roi.height) for v in pts_roi)
+x0,x1=max(0,x0),min(original.width,x1)
+y0,y1=max(0,y0),min(original.height,y1)
+if x1-x0<20 or y1-y0<20:
+    st.warning('Zona demasiado pequeña. Reinicie y seleccione otra zona.'); st.stop()
+marked=original.copy(); ImageDraw.Draw(marked).rectangle((x0,y0,x1-1,y1-1),outline='lime',width=max(2,original.width//300))
+st.image(marked,caption='Zona seleccionada en la fotografía completa')
+im=original.crop((x0,y0,x1,y1)); rgb=np.array(im)
+key=hashlib.sha256(rgb.tobytes()+str((x0,y0,x1,y1)).encode()).hexdigest()
+st.image(im,caption='Solo esta zona se analizará')
+if not st.checkbox('Confirmo que la zona no contiene regla, mano ni otros objetos',key='roi_confirm'+key): st.stop()
+st.caption(f'Zona: {im.width} × {im.height} px. Recorte sin redimensionar: conserva la escala original.')
 if st.button('Analizar con IA',type='primary'):
     try:
         with st.spinner('Analizando...'):
@@ -141,27 +187,6 @@ thinness=st.slider('Filtro de regiones alargadas',1.0,20.0,2.5)
 labels,stats,ids=geometry(rgb,threshold,area,min_length,thinness); ids=sorted(ids,key=lambda i:stats[i,cv2.CC_STAT_AREA],reverse=True)
 selected=st.selectbox('Región candidata',['Todas']+ids[:100],index=1 if ids else 0,format_func=lambda x:'Todas (solo exploración)' if x=='Todas' else f'Región {ids.index(x)+1}')
 mask=np.isin(labels,ids if selected=='Todas' else [selected]).astype('uint8'); length,widths,angle,sk=measure(mask)
-scale=None
-from streamlit_image_coordinates import streamlit_image_coordinates
-if st.checkbox('Calibrar en milímetros'):
-    st.write('Seleccione dos marcas conocidas de la regla en la imagen. Use una foto perpendicular y una referencia coplanar.')
-    mm=st.number_input('Distancia real entre marcas (mm)',min_value=0.01,value=10.)
-    preview=im.copy(); preview.thumbnail((650,650))
-    click=streamlit_image_coordinates(preview,key='points'+key)
-    state='calpoints'+key
-    if state not in st.session_state: st.session_state[state]=[]
-    a,b,c=st.columns(3)
-    if a.button('Registrar punto 1',key='p1'+key) and click:
-        st.session_state[state]=[click]
-    if b.button('Registrar punto 2',key='p2'+key) and click and st.session_state[state]:
-        st.session_state[state]=[st.session_state[state][0],click]
-    if c.button('Reiniciar puntos',key='reset'+key): st.session_state[state]=[]
-    pts=st.session_state[state]
-    st.write('Puntos registrados:',len(pts))
-    if len(pts)==2:
-        px=float(np.hypot((pts[1]['x']-pts[0]['x'])*im.width/preview.width,(pts[1]['y']-pts[0]['y'])*im.height/preview.height))
-        st.write(f'Distancia en imagen de trabajo: {px:.2f} px')
-        if px>0 and st.checkbox('Confirmo referencia coplanar y marcas correctas',key='cal'+key+str(pts)+str(mm)): scale=mm/px
 
 k=scale or 1.; unit='mm' if scale else 'px'; orient='No estimable' if angle is None else ('Horizontal' if angle<22.5 else 'Vertical' if angle>67.5 else 'Diagonal')
 fmt=lambda v:f'{v*k:.2f} {unit}'
@@ -194,7 +219,7 @@ exposure=st.selectbox('Exposición del concreto armado (ACI 224R-01, tabla 4.1)'
 limit=refs[exposure]; comparison='No evaluado'; validation='No realizada'
 if scale and confirmed and selected!='Todas' and len(widths):
     maximum=float(widths.max()*scale)
-    if limit is not None:
+    if limit is not None and maximum/scale>=3:
         comparison=f'{maximum:.3f} mm frente a {limit:.2f} mm: '+('supera referencia' if maximum>limit else 'no supera referencia')
         st.write(comparison)
     if maximum/scale<3: st.warning('Abertura representada por menos de 3 píxeles: resolución insuficiente para una estimación robusta.')
