@@ -10,3 +10,5 @@ pandas
 
 plotly>=5.24
 streamlit>=1.40
+
+streamlit-image-coordinates>=0.1.9

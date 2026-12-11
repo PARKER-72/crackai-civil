@@ -63,7 +63,7 @@ def report(lines,rgb,overlay):
 st.markdown('''<style>[data-testid="stMetric"]{border:1px solid #42617e;border-radius:14px;padding:14px}.stButton button{border-radius:10px}</style>''',unsafe_allow_html=True)
 a,b=st.columns([1,6]);
 if LOGO.exists(): a.image(str(LOGO),width=90)
-b.title('FissurAI 2.1'); b.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Chanchamayo**')
+b.title('FissurAI 2.2'); b.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Chanchamayo**')
 if LOGO.exists(): st.sidebar.image(str(LOGO),width=90)
 page=st.sidebar.radio('Navegación',['Inicio','Dashboard','Inspección','Monitoreo','Metodología y manual'])
 if 'history' not in st.session_state: st.session_state.history=[]
@@ -84,7 +84,7 @@ if page=='Metodología y manual':
     st.header('Metodología y manual')
     st.write('1. Fotografíe perpendicularmente con una regla en el mismo plano. 2. Seleccione el elemento y cargue la foto. 3. Ejecute la IA. 4. Ajuste el contraste y seleccione la región. 5. Introduzca la distancia real y su equivalente en píxeles. 6. Verifique con fisurómetro y exporte el informe.')
     st.write('La máscara se obtiene mediante black-hat y filtrado de regiones; no es segmentación neuronal. La longitud se estima por enlaces del esqueleto y el ancho mediante transformada de distancia. La profundidad no es medible con una sola fotografía.')
-    st.write('Referencias de consulta: ACI 224.1R y RNE E.060. No se implementan límites normativos automáticos. La exactitud, licencia y correspondencia de clases requieren validación.')
+    st.write('Referencias de consulta: ACI 224.1R y RNE E.060. Se incluyen valores orientativos de ACI 224R-01, tabla 4.1, para concreto armado bajo cargas de servicio; no constituyen diagnóstico de seguridad ni límites obligatorios del RNE. La exactitud, licencia y correspondencia de clases requieren validación.')
     st.markdown(f'[Modelo utilizado](https://huggingface.co/{MODEL})'); st.stop()
 if page=='Monitoreo':
     st.header('Seguimiento de fisuras'); old=st.file_uploader('Importar respaldo CSV',type=['csv'])
@@ -142,9 +142,27 @@ labels,stats,ids=geometry(rgb,threshold,area,min_length,thinness); ids=sorted(id
 selected=st.selectbox('Región candidata',['Todas']+ids[:100],index=1 if ids else 0,format_func=lambda x:'Todas (solo exploración)' if x=='Todas' else f'Región {ids.index(x)+1}')
 mask=np.isin(labels,ids if selected=='Todas' else [selected]).astype('uint8'); length,widths,angle,sk=measure(mask)
 scale=None
+from streamlit_image_coordinates import streamlit_image_coordinates
 if st.checkbox('Calibrar en milímetros'):
-    a,b=st.columns(2); mm=a.number_input('Referencia real (mm)',min_value=.01,value=50.); px=b.number_input('Referencia medida en imagen de trabajo (px)',min_value=1.,value=500.)
-    if st.checkbox('Confirmo referencia en el mismo plano y resolución',key='cal'+key+str(mm)+str(px)): scale=mm/px
+    st.write('Seleccione dos marcas conocidas de la regla en la imagen. Use una foto perpendicular y una referencia coplanar.')
+    mm=st.number_input('Distancia real entre marcas (mm)',min_value=0.01,value=10.)
+    preview=im.copy(); preview.thumbnail((650,650))
+    click=streamlit_image_coordinates(preview,key='points'+key)
+    state='calpoints'+key
+    if state not in st.session_state: st.session_state[state]=[]
+    a,b,c=st.columns(3)
+    if a.button('Registrar punto 1',key='p1'+key) and click:
+        st.session_state[state]=[click]
+    if b.button('Registrar punto 2',key='p2'+key) and click and st.session_state[state]:
+        st.session_state[state]=[st.session_state[state][0],click]
+    if c.button('Reiniciar puntos',key='reset'+key): st.session_state[state]=[]
+    pts=st.session_state[state]
+    st.write('Puntos registrados:',len(pts))
+    if len(pts)==2:
+        px=float(np.hypot((pts[1]['x']-pts[0]['x'])*im.width/preview.width,(pts[1]['y']-pts[0]['y'])*im.height/preview.height))
+        st.write(f'Distancia en imagen de trabajo: {px:.2f} px')
+        if px>0 and st.checkbox('Confirmo referencia coplanar y marcas correctas',key='cal'+key+str(pts)+str(mm)): scale=mm/px
+
 k=scale or 1.; unit='mm' if scale else 'px'; orient='No estimable' if angle is None else ('Horizontal' if angle<22.5 else 'Vertical' if angle>67.5 else 'Diagonal')
 fmt=lambda v:f'{v*k:.2f} {unit}'
 med=float(np.mean(widths)) if len(widths) else None
@@ -170,7 +188,22 @@ st.write(recommendation)
 confirmed=st.checkbox('Verifiqué visualmente que la región seleccionada corresponde a una fisura individual',key='confirm'+key+str(selected)+str(threshold)+str(area)+str(min_length)+str(thinness))
 if not confirmed or selected=='Todas' or not len(widths):
     st.info('Seleccione y confirme una región individual antes de guardar mediciones.')
-notes=st.text_area('Observaciones de campo'); lines=[f'Proyecto: {project} | Elemento: {element} | Ubicación: {site} | ID: {ident}',f'Fecha: {datetime.now():%Y-%m-%d %H:%M}',* [f'{n}: {v}' for n,v in metrics], 'IA: '+(', '.join(f'{n}: {v:.2%}' for n,v in rows) or 'No ejecutada'),f'Escala: {scale} mm/px' if scale else 'Sin calibración',f'Recomendación: {recommendation}',f'Región verificada visualmente: {confirmed and selected != "Todas" and bool(len(widths))}',notes,'Resultados experimentales. Confirmar mediante inspección profesional.']
+st.subheader('Comparación referencial y validación')
+refs={'No aplica / exposición no determinada':None,'Seco o protegido':0.41,'Húmedo o suelo':0.30,'Sales de deshielo':0.18,'Agua de mar / ciclos húmedo-seco':0.15,'Retención de agua':0.10}
+exposure=st.selectbox('Exposición del concreto armado (ACI 224R-01, tabla 4.1)',list(refs))
+limit=refs[exposure]; comparison='No evaluado'; validation='No realizada'
+if scale and confirmed and selected!='Todas' and len(widths):
+    maximum=float(widths.max()*scale)
+    if limit is not None:
+        comparison=f'{maximum:.3f} mm frente a {limit:.2f} mm: '+('supera referencia' if maximum>limit else 'no supera referencia')
+        st.write(comparison)
+    if maximum/scale<3: st.warning('Abertura representada por menos de 3 píxeles: resolución insuficiente para una estimación robusta.')
+    if st.checkbox('Registrar comparación experimental con fisurómetro'):
+        reference=st.number_input('Abertura máxima de referencia en la misma región (mm)',min_value=0.001,value=0.30,format='%.3f')
+        error=abs(maximum-reference); validation=f'Referencia: {reference:.3f} mm; error absoluto: {error:.3f} mm; error relativo: {100*error/reference:.2f}%'
+        st.write(validation)
+st.caption('ACI 224R-01: valores orientativos bajo cargas de servicio. RNE E.060: marco nacional. No determina seguridad estructural. Comparar solo regiones y magnitudes equivalentes.')
+notes=st.text_area('Observaciones de campo'); lines=[f'Proyecto: {project} | Elemento: {element} | Ubicación: {site} | ID: {ident}',f'Fecha: {datetime.now():%Y-%m-%d %H:%M}',* [f'{n}: {v}' for n,v in metrics], 'IA: '+(', '.join(f'{n}: {v:.2%}' for n,v in rows) or 'No ejecutada'),f'Escala: {scale} mm/px' if scale else 'Sin calibración',f'Recomendación: {recommendation}',f'Región verificada visualmente: {confirmed and selected != "Todas" and bool(len(widths))}',f'Exposición: {exposure}',f'Comparación ACI 224R-01: {comparison}',f'Validación: {validation}',notes,'Resultados experimentales. Confirmar mediante inspección profesional.']
 st.download_button('Descargar informe PDF',report(lines,rgb,overlay),'inspeccion.pdf','application/pdf')
 if st.button('Guardar inspección'):
     if not confirmed or selected=='Todas' or not len(widths): st.error('Confirme una región individual antes de guardar.')
