@@ -36,6 +36,28 @@ def geometry(rgb,threshold,area,min_length=20,thinness=2.5):
             ids.append(i)
     return labels,stats,ids
 
+def photo_quality(rgb):
+    gray=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
+    h,w=gray.shape
+    if max(h,w)>800:
+        k=800/max(h,w)
+        gray=cv2.resize(gray,(max(1,round(w*k)),max(1,round(h*k))),interpolation=cv2.INTER_AREA)
+    brightness=float(gray.mean())
+    sharpness=float(cv2.Laplacian(gray,cv2.CV_64F).var())
+    warnings=[]
+    if brightness<55: warnings.append('Imagen posiblemente oscura.')
+    if brightness>215: warnings.append('Imagen posiblemente sobreexpuesta.')
+    if sharpness<45: warnings.append('Posible desenfoque o bajo contraste.')
+    return warnings
+
+def branch_pattern(sk):
+    if not sk.any(): return 'No evaluable'
+    binary=sk.astype('uint8')
+    neighbors=cv2.filter2D(binary,cv2.CV_16S,np.ones((3,3),np.uint8))-binary
+    junctions=((neighbors>=3)&sk).astype('uint8')
+    n,_,stats,_=cv2.connectedComponentsWithStats(junctions,connectivity=8)
+    return 'Posibles ramificaciones' if n>1 else 'Sin ramificaciones detectadas'
+
 def orientation(mask):
     sk=skeletonize(mask.astype(bool)); ys,xs=np.where(sk); angle=None
     if len(xs)>2:
@@ -143,6 +165,12 @@ st.image(marked,caption='Zona seleccionada en la fotografía completa')
 im=original.crop((x0,y0,x1,y1)); rgb=np.array(im)
 key=hashlib.sha256(rgb.tobytes()+str((x0,y0,x1,y1)).encode()).hexdigest()
 st.image(im,caption='Solo esta zona se analizará')
+st.subheader('Control de calidad fotográfica')
+quality=photo_quality(rgb)
+if quality:
+    for warning in quality: st.warning(warning)
+else: st.success('Sin alertas básicas de iluminación o nitidez.')
+st.caption('Control orientativo mediante umbrales experimentales; no garantiza una detección correcta.')
 if not st.checkbox('Confirmo que la zona no contiene regla, mano ni otros objetos',key='roi_confirm'+key): st.stop()
 st.caption(f'Zona: {im.width} × {im.height} px. Recorte de la fotografía original.')
 if st.button('Analizar con IA',type='primary'):
@@ -169,7 +197,8 @@ selected=st.selectbox('Región candidata',['Todas']+ids[:100],index=1 if ids els
 mask=np.isin(labels,ids if selected=='Todas' else [selected]).astype('uint8'); angle,sk=orientation(mask)
 orient='No estimable' if not mask.any() else ('Mixta o no definida' if angle is None else ('Horizontal' if angle<22.5 else 'Vertical' if angle>67.5 else 'Diagonal'))
 
-metrics=[('Detección candidata','Presente' if mask.any() else 'No detectada'),('Orientación',orient)]
+pattern=branch_pattern(sk)
+metrics=[('Patrón geométrico',pattern),('Detección candidata','Presente' if mask.any() else 'No detectada'),('Orientación',orient)]
 for col,(name,value) in zip(st.columns(3),metrics): col.metric(name,value)
 
 overlay=rgb.copy(); overlay[mask>0]=(.35*rgb[mask>0]+.65*np.array([255,35,35])).astype('uint8'); a,b=st.columns(2); a.image(rgb,caption='Original'); b.image(overlay,caption='Región candidata')
@@ -188,11 +217,11 @@ recommendations={
 recommendation=recommendations[element]
 st.write(recommendation)
 confirmed=st.checkbox('Verifiqué visualmente que la región seleccionada corresponde a una fisura individual',key='confirm'+key+str(selected)+str(threshold)+str(area)+str(min_length)+str(thinness))
-notes=st.text_area('Observaciones de campo'); lines=[f'Proyecto: {project} | Elemento: {element} | Ubicación: {site} | ID: {ident}',f'Fecha: {datetime.now():%Y-%m-%d %H:%M}',*[f'{n}: {v}' for n,v in metrics], 'IA: '+(', '.join(f'{n}: {v:.2%}' for n,v in rows) or 'No ejecutada'),f'Recomendación: {recommendation}',f'Verificación visual: {confirmed}',notes,'Resultados experimentales. No constituyen diagnóstico estructural.']
+notes=st.text_area('Observaciones de campo'); lines=[f'Proyecto: {project} | Elemento: {element} | Ubicación: {site} | ID: {ident}',f'Fecha: {datetime.now():%Y-%m-%d %H:%M}',*[f'{n}: {v}' for n,v in metrics], 'IA: '+(', '.join(f'{n}: {v:.2%}' for n,v in rows) or 'No ejecutada'),f'Recomendación: {recommendation}',f'Verificación visual: {confirmed}', 'Calidad fotográfica: '+('; '.join(quality) or 'Sin alertas básicas'),notes,'Resultados experimentales. No constituyen diagnóstico estructural.']
 st.download_button('Descargar informe PDF',report(lines,rgb,overlay),'inspeccion.pdf','application/pdf')
 if st.button('Guardar inspección'):
     if not confirmed or selected=='Todas' or not mask.any(): st.error('Confirme una región individual antes de guardar.')
     elif not all(x.strip() for x in [project,site,ident]): st.error('Complete proyecto, ubicación e ID.')
     else:
         import uuid
-        rec=str(uuid.uuid4()); st.session_state.history.append(dict(Registro=rec,Proyecto=project,Elemento=element,Ubicación=site,ID=ident,Fecha=datetime.now().isoformat(),Detección='Presente' if mask.any() else 'No detectada',Orientación=orient,Observaciones=notes)); photo=im.copy(); photo.thumbnail((800,800)); st.session_state.photos[rec]=np.array(photo); st.success('Guardado en sesión. Exporte el CSV en Monitoreo.')
+        rec=str(uuid.uuid4()); st.session_state.history.append(dict(Registro=rec,Proyecto=project,Elemento=element,Ubicación=site,ID=ident,Fecha=datetime.now().isoformat(),Detección='Presente' if mask.any() else 'No detectada',Orientación=orient,Patrón=pattern,Observaciones=notes)); photo=im.copy(); photo.thumbnail((800,800)); st.session_state.photos[rec]=np.array(photo); st.success('Guardado en sesión. Exporte el CSV en Monitoreo.')
