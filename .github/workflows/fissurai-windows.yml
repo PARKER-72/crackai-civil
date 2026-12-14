@@ -1,0 +1,41 @@
+name: Compilar FissurAI Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    defaults:
+      run:
+        working-directory: desktop
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements.txt
+
+      - name: Compilar FissurAI
+        run: python -m PyInstaller --noconfirm --onedir --windowed --name FissurAI --collect-all transformers --collect-all torch --collect-all skimage app.py
+
+      - name: Instalar Inno Setup
+        run: choco install innosetup -y
+
+      - name: Crear instalador
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss'
+
+      - name: Guardar instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: FissurAI-Windows
+          path: desktop/Output/FissurAI_Setup.exe
+          if-no-files-found: error
