@@ -192,7 +192,14 @@ st.subheader('2. Detección de regiones candidatas')
 threshold=st.slider('Umbral de contraste',5,80,20); area=st.slider('Área mínima (px²)',5,500,30)
 min_length=st.slider('Longitud mínima de región (px)',5,150,20)
 thinness=st.slider('Filtro de regiones alargadas',1.0,20.0,2.5)
-labels,stats,ids=geometry(rgb,threshold,area,min_length,thinness); ids=sorted(ids,key=lambda i:stats[i,cv2.CC_STAT_AREA],reverse=True)
+detection_mode=st.radio('Modo de detección',['Estándar (2.4)','Fisuras finas (experimental)'],horizontal=True)
+analysis_rgb=rgb
+if detection_mode.startswith('Fisuras finas'):
+    gray=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
+    enhanced=cv2.createCLAHE(clipLimit=2.0,tileGridSize=(8,8)).apply(gray)
+    analysis_rgb=cv2.cvtColor(enhanced,cv2.COLOR_GRAY2RGB)
+    st.caption('Modo experimental: mejora el contraste local; puede aumentar falsos positivos. Seleccione Todas para revisar fragmentos desconectados.')
+labels,stats,ids=geometry(analysis_rgb,threshold,area,min_length,thinness); ids=sorted(ids,key=lambda i:stats[i,cv2.CC_STAT_AREA],reverse=True)
 selected=st.selectbox('Región candidata',['Todas']+ids[:100],index=1 if ids else 0,format_func=lambda x:'Todas (solo exploración)' if x=='Todas' else f'Región {ids.index(x)+1}')
 mask=np.isin(labels,ids if selected=='Todas' else [selected]).astype('uint8'); angle,sk=orientation(mask)
 orient='No estimable' if not mask.any() else ('Mixta o no definida' if angle is None else ('Horizontal' if angle<22.5 else 'Vertical' if angle>67.5 else 'Diagonal'))
@@ -216,8 +223,8 @@ recommendations={
 'Otro':'Identificar material, función y condiciones de exposición antes de interpretar el daño.'}
 recommendation=recommendations[element]
 st.write(recommendation)
-confirmed=st.checkbox('Verifiqué visualmente que la región seleccionada corresponde a una fisura individual',key='confirm'+key+str(selected)+str(threshold)+str(area)+str(min_length)+str(thinness))
-notes=st.text_area('Observaciones de campo'); lines=[f'Proyecto: {project} | Elemento: {element} | Ubicación: {site} | ID: {ident}',f'Fecha: {datetime.now():%Y-%m-%d %H:%M}',*[f'{n}: {v}' for n,v in metrics], 'IA: '+(', '.join(f'{n}: {v:.2%}' for n,v in rows) or 'No ejecutada'),f'Recomendación: {recommendation}',f'Verificación visual: {confirmed}', 'Calidad fotográfica: '+('; '.join(quality) or 'Sin alertas básicas'),notes,'Resultados experimentales. No constituyen diagnóstico estructural.']
+confirmed=st.checkbox('Verifiqué visualmente que la región seleccionada corresponde a una fisura individual',key='confirm'+key+detection_mode+str(selected)+str(threshold)+str(area)+str(min_length)+str(thinness))
+notes=st.text_area('Observaciones de campo'); lines=[f'Proyecto: {project} | Elemento: {element} | Ubicación: {site} | ID: {ident}',f'Fecha: {datetime.now():%Y-%m-%d %H:%M}',*[f'{n}: {v}' for n,v in metrics], 'IA: '+(', '.join(f'{n}: {v:.2%}' for n,v in rows) or 'No ejecutada'),f'Recomendación: {recommendation}',f'Verificación visual: {confirmed}',f'Modo de detección: {detection_mode}', 'Calidad fotográfica: '+('; '.join(quality) or 'Sin alertas básicas'),notes,'Resultados experimentales. No constituyen diagnóstico estructural.']
 st.download_button('Descargar informe PDF',report(lines,rgb,overlay),'inspeccion.pdf','application/pdf')
 if st.button('Guardar inspección'):
     if not confirmed or selected=='Todas' or not mask.any(): st.error('Confirme una región individual antes de guardar.')
