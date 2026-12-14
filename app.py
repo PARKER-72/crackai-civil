@@ -237,6 +237,17 @@ if detection_mode.startswith('SegFormer'):
         candidate=(prob>=confidence).astype('uint8')
         n,labels,stats,_=cv2.connectedComponentsWithStats(candidate,connectivity=8)
         ids=[i for i in range(1,n) if stats[i,cv2.CC_STAT_AREA]>=3]
+        clean=st.checkbox('Reducir manchas aisladas (experimental)',value=False)
+        if clean:
+            kept=[]
+            for i in ids:
+                x,y,w,h,a=stats[i]
+                region=labels[y:y+h,x:x+w]==i
+                length=int(skeletonize(region).sum())
+                if length>=5 and length*length/max(int(a),1)>=2.0:
+                    kept.append(i)
+            ids=kept
+        st.caption('El filtro puede omitir fragmentos cortos reales. Desactívelo para comparar.')
     except Exception as e:
         st.error('No se pudo ejecutar SegFormer. Seleccione el modo estándar para continuar.')
         st.caption(str(e))
@@ -244,7 +255,7 @@ if detection_mode.startswith('SegFormer'):
 else:
     labels,stats,ids=geometry(analysis_rgb,threshold,area,min_length,thinness)
 ids=sorted(ids,key=lambda i:stats[i,cv2.CC_STAT_AREA],reverse=True)
-selected=st.selectbox('Región candidata',['Todas']+ids[:100],index=0 if detection_mode.startswith('SegFormer') else (1 if ids else 0),key='region_v2'+key+detection_mode,format_func=lambda x:'Todas (solo exploración)' if x=='Todas' else f'Región {ids.index(x)+1}')
+selected=st.selectbox('Región candidata',['Todas']+ids[:100],index=0 if detection_mode.startswith('SegFormer') else (1 if ids else 0),key='region_v3'+key+detection_mode+str(clean if detection_mode.startswith('SegFormer') else False),format_func=lambda x:'Todas (solo exploración)' if x=='Todas' else f'Región {ids.index(x)+1}')
 mask=np.isin(labels,ids if selected=='Todas' else [selected]).astype('uint8'); angle,sk=orientation(mask)
 orient='No estimable' if not mask.any() else ('Mixta o no definida' if angle is None else ('Horizontal' if angle<22.5 else 'Vertical' if angle>67.5 else 'Diagonal'))
 
