@@ -46,11 +46,24 @@ def load_segformer():
 @st.cache_data(max_entries=4,show_spinner=False)
 def segment_cracks(rgb):
     processor,model=load_segformer()
-    with torch.inference_mode():
-        logits=model(**processor(images=Image.fromarray(rgb),return_tensors='pt')).logits
-        logits=torch.nn.functional.interpolate(logits,size=rgb.shape[:2],mode='bilinear',align_corners=False)
-        probs=logits.softmax(dim=1)[0]
-    return probs[1].cpu().numpy(),probs.argmax(dim=0).cpu().numpy()
+    def predict(tile):
+        with torch.inference_mode():
+            logits=model(**processor(images=Image.fromarray(tile),return_tensors='pt')).logits
+            logits=torch.nn.functional.interpolate(logits,size=tile.shape[:2],mode='bilinear',align_corners=False)
+            return logits.softmax(dim=1)[0,1].cpu().numpy()
+    h,w=rgb.shape[:2]
+    full=predict(rgb)
+    # Four overlapping crops preserve fine details without drawing artificial bridges.
+    th,tw=max(1,int(h*.65)),max(1,int(w*.65))
+    acc=np.zeros((h,w),np.float32)
+    weights=np.zeros((h,w),np.float32)
+    window=np.maximum(np.outer(np.hanning(th) if th>2 else np.ones(th),np.hanning(tw) if tw>2 else np.ones(tw)),.15).astype(np.float32)
+    for y in sorted(set([0,h-th])):
+        for x in sorted(set([0,w-tw])):
+            p=predict(rgb[y:y+th,x:x+tw])
+            acc[y:y+th,x:x+tw]+=p*window
+            weights[y:y+th,x:x+tw]+=window
+    return np.maximum(full,acc/np.maximum(weights,1e-6))
 
 def photo_quality(rgb):
     gray=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
@@ -115,7 +128,7 @@ if page=='Dashboard':
 if page=='Metodología y manual':
     st.header('Metodología y manual')
     st.write('1. Fotografíe con buena iluminación. 2. Seleccione el elemento y cargue la foto. 3. Seleccione la zona de concreto. 4. Ajuste la detección. 5. Confirme visualmente y exporte el informe.')
-    st.write('La máscara se obtiene mediante black-hat y filtrado de regiones; no es segmentación neuronal. No se estiman dimensiones físicas ni seguridad estructural. La clasificación neuronal requiere validación de sus clases.')
+    st.write('La máscara estándar se obtiene mediante black-hat y filtrado de regiones. El modo SegFormer experimental utiliza segmentación neuronal por fragmentos superpuestos. No se estiman dimensiones físicas ni seguridad estructural. La clasificación neuronal requiere validación de sus clases.')
     st.markdown(f'[Modelo utilizado](https://huggingface.co/{MODEL})'); st.stop()
 if page=='Monitoreo':
     st.header('Seguimiento de fisuras'); old=st.file_uploader('Importar respaldo CSV',type=['csv'])
@@ -216,14 +229,14 @@ if detection_mode.startswith('Fisuras finas'):
     analysis_rgb=cv2.cvtColor(enhanced,cv2.COLOR_GRAY2RGB)
     st.caption('Modo experimental: mejora el contraste local; puede aumentar falsos positivos. Seleccione Todas para revisar fragmentos desconectados.')
 if detection_mode.startswith('SegFormer'):
-    st.caption('Segmentación neuronal experimental. Los filtros de OpenCV no se aplican en este modo.')
-    confidence=st.slider('Umbral de probabilidad de fisura',0.10,0.95,0.50,0.05)
+    st.caption('Segmentación neuronal experimental por fragmentos superpuestos. Se combinan probabilidades sin dibujar conexiones artificiales.')
+    confidence=st.slider('Umbral de probabilidad de fisura',0.10,0.95,0.30,0.05)
     try:
         with st.spinner('Cargando modelo y segmentando...'):
-            prob,classes=segment_cracks(rgb)
-        candidate=((prob>=confidence)&(classes==1)).astype('uint8')
+            prob=segment_cracks(rgb)
+        candidate=(prob>=confidence).astype('uint8')
         n,labels,stats,_=cv2.connectedComponentsWithStats(candidate,connectivity=8)
-        ids=list(range(1,n))
+        ids=[i for i in range(1,n) if stats[i,cv2.CC_STAT_AREA]>=3]
     except Exception as e:
         st.error('No se pudo ejecutar SegFormer. Seleccione el modo estándar para continuar.')
         st.caption(str(e))
@@ -231,7 +244,7 @@ if detection_mode.startswith('SegFormer'):
 else:
     labels,stats,ids=geometry(analysis_rgb,threshold,area,min_length,thinness)
 ids=sorted(ids,key=lambda i:stats[i,cv2.CC_STAT_AREA],reverse=True)
-selected=st.selectbox('Región candidata',['Todas']+ids[:100],index=0 if detection_mode.startswith('SegFormer') else (1 if ids else 0),key='region'+key+detection_mode,format_func=lambda x:'Todas (solo exploración)' if x=='Todas' else f'Región {ids.index(x)+1}')
+selected=st.selectbox('Región candidata',['Todas']+ids[:100],index=0 if detection_mode.startswith('SegFormer') else (1 if ids else 0),key='region_v2'+key+detection_mode,format_func=lambda x:'Todas (solo exploración)' if x=='Todas' else f'Región {ids.index(x)+1}')
 mask=np.isin(labels,ids if selected=='Todas' else [selected]).astype('uint8'); angle,sk=orientation(mask)
 orient='No estimable' if not mask.any() else ('Mixta o no definida' if angle is None else ('Horizontal' if angle<22.5 else 'Vertical' if angle>67.5 else 'Diagonal'))
 
