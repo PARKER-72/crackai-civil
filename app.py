@@ -57,7 +57,7 @@ def report(lines,rgb,overlay):
 st.markdown('''<style>[data-testid="stMetric"]{border:1px solid #42617e;border-radius:14px;padding:14px}.stButton button{border-radius:10px}</style>''',unsafe_allow_html=True)
 a,b=st.columns([1,6]);
 if LOGO.exists(): a.image(str(LOGO),width=90)
-b.title('FissurAI 3.0'); b.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Chanchamayo**')
+b.title('FissurAI 2.4'); b.markdown('**Universidad Peruana Los Andes · Ingeniería Civil · Chanchamayo**')
 if LOGO.exists(): st.sidebar.image(str(LOGO),width=90)
 page=st.sidebar.radio('Navegación',['Inicio','Dashboard','Inspección','Monitoreo','Metodología y manual'])
 if 'history' not in st.session_state: st.session_state.history=[]
@@ -165,16 +165,16 @@ threshold=st.slider('Umbral de contraste',5,80,20); area=st.slider('Área mínim
 min_length=st.slider('Longitud mínima de región (px)',5,150,20)
 thinness=st.slider('Filtro de regiones alargadas',1.0,20.0,2.5)
 labels,stats,ids=geometry(rgb,threshold,area,min_length,thinness); ids=sorted(ids,key=lambda i:stats[i,cv2.CC_STAT_AREA],reverse=True)
-selected=st.selectbox('Región candidata',['Todas']+ids[:100],index=0,format_func=lambda x:'Todas las regiones' if x=='Todas' else f'Región {ids.index(x)+1}')
+selected=st.selectbox('Región candidata',['Todas']+ids[:100],index=1 if ids else 0,format_func=lambda x:'Todas (solo exploración)' if x=='Todas' else f'Región {ids.index(x)+1}')
 mask=np.isin(labels,ids if selected=='Todas' else [selected]).astype('uint8'); angle,sk=orientation(mask)
 orient='No estimable' if not mask.any() else ('Mixta o no definida' if angle is None else ('Horizontal' if angle<22.5 else 'Vertical' if angle>67.5 else 'Diagonal'))
-coverage=100*float(mask.mean())
-metrics=[('Detección candidata','Presente' if mask.any() else 'No detectada'),('Orientación',orient),('Cobertura de máscara',f'{coverage:.2f}%')]
+
+metrics=[('Detección candidata','Presente' if mask.any() else 'No detectada'),('Orientación',orient)]
 for col,(name,value) in zip(st.columns(3),metrics): col.metric(name,value)
-st.caption('Cobertura de píxeles de la zona seleccionada; no equivale a porcentaje de daño.')
+
 overlay=rgb.copy(); overlay[mask>0]=(.35*rgb[mask>0]+.65*np.array([255,35,35])).astype('uint8'); a,b=st.columns(2); a.image(rgb,caption='Original'); b.image(overlay,caption='Región candidata')
-with st.expander('Mapa de concentración y máscara digital'):
-    heat=cv2.cvtColor(cv2.applyColorMap(np.uint8(np.clip(cv2.GaussianBlur(mask.astype('float32'),(0,0),12)*255,0,255)),cv2.COLORMAP_TURBO),cv2.COLOR_BGR2RGB); a,b=st.columns(2); a.image(heat,caption='Concentración de máscara, no riesgo'); b.image(mask.astype('uint8')*255,caption='Máscara binaria')
+with st.expander('Mapa de concentración y esqueleto'):
+    heat=cv2.cvtColor(cv2.applyColorMap(np.uint8(np.clip(cv2.GaussianBlur(mask.astype('float32'),(0,0),12)*255,0,255)),cv2.COLORMAP_TURBO),cv2.COLOR_BGR2RGB); a,b=st.columns(2); a.image(heat,caption='Concentración de máscara, no riesgo'); b.image(sk.astype('uint8')*255,caption='Esqueleto')
 st.warning('Sombras, manchas y juntas pueden confundirse con fisuras. Verifique visualmente. La orientación no determina la causa ni la seguridad estructural.')
 st.subheader('Evaluación técnica preliminar')
 recommendations={
@@ -187,12 +187,12 @@ recommendations={
 'Otro':'Identificar material, función y condiciones de exposición antes de interpretar el daño.'}
 recommendation=recommendations[element]
 st.write(recommendation)
-confirmed=st.checkbox('Verifiqué visualmente las regiones detectadas',key='confirm'+key+str(selected)+str(threshold)+str(area)+str(min_length)+str(thinness))
+confirmed=st.checkbox('Verifiqué visualmente que la región seleccionada corresponde a una fisura individual',key='confirm'+key+str(selected)+str(threshold)+str(area)+str(min_length)+str(thinness))
 notes=st.text_area('Observaciones de campo'); lines=[f'Proyecto: {project} | Elemento: {element} | Ubicación: {site} | ID: {ident}',f'Fecha: {datetime.now():%Y-%m-%d %H:%M}',*[f'{n}: {v}' for n,v in metrics], 'IA: '+(', '.join(f'{n}: {v:.2%}' for n,v in rows) or 'No ejecutada'),f'Recomendación: {recommendation}',f'Verificación visual: {confirmed}',notes,'Resultados experimentales. No constituyen diagnóstico estructural.']
 st.download_button('Descargar informe PDF',report(lines,rgb,overlay),'inspeccion.pdf','application/pdf')
 if st.button('Guardar inspección'):
-    if not confirmed: st.error('Confirme la revisión visual antes de guardar.')
+    if not confirmed or selected=='Todas' or not mask.any(): st.error('Confirme una región individual antes de guardar.')
     elif not all(x.strip() for x in [project,site,ident]): st.error('Complete proyecto, ubicación e ID.')
     else:
         import uuid
-        rec=str(uuid.uuid4()); st.session_state.history.append(dict(Registro=rec,Proyecto=project,Elemento=element,Ubicación=site,ID=ident,Fecha=datetime.now().isoformat(),Cobertura_pct=coverage,Detección='Presente' if mask.any() else 'No detectada',Orientación=orient,Observaciones=notes)); photo=im.copy(); photo.thumbnail((800,800)); st.session_state.photos[rec]=np.array(photo); st.success('Guardado en sesión. Exporte el CSV en Monitoreo.')
+        rec=str(uuid.uuid4()); st.session_state.history.append(dict(Registro=rec,Proyecto=project,Elemento=element,Ubicación=site,ID=ident,Fecha=datetime.now().isoformat(),Detección='Presente' if mask.any() else 'No detectada',Orientación=orient,Observaciones=notes)); photo=im.copy(); photo.thumbnail((800,800)); st.session_state.photos[rec]=np.array(photo); st.success('Guardado en sesión. Exporte el CSV en Monitoreo.')
