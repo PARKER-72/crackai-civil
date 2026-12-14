@@ -1,0 +1,10 @@
+PySide6
+numpy
+opencv-python
+Pillow
+scikit-image
+reportlab
+torch
+transformers
+safetensors
+pyinstaller
